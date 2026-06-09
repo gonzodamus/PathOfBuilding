@@ -66,6 +66,17 @@ function launch:OnInit()
 		installedFile:close()
 	end
 	RenderInit("DPI_AWARE")
+	self.firstRun = firstRunFile ~= nil
+	if HEADLESS_MODE then
+		self:InitMain()
+	else
+		-- Defer loading the main script so a loading screen can be presented first;
+		-- frame 1 draws it, frame 2 runs the blocking init behind it
+		self.pendingInitFrames = 2
+	end
+end
+
+function launch:InitMain()
 	ConPrintf("Loading main script...")
 	local errMsg
 	errMsg, self.main = PLoadModule("Modules/Main")
@@ -80,10 +91,22 @@ function launch:OnInit()
 		end
 	end
 
-	if not self.devMode and not firstRunFile then
+	if not self.devMode and not self.firstRun then
 		-- Run a background update check if developer mode is off
 		self:CheckForUpdate(true)
 	end
+end
+
+function launch:DrawLoadingScreen()
+	local screenW, screenH = GetVirtualScreenSize()
+	SetDrawLayer(1000)
+	SetViewport()
+	SetDrawColor(0.05, 0.05, 0.05)
+	DrawImage(nil, 0, 0, screenW, screenH)
+	SetDrawColor(1, 1, 1)
+	DrawString(0, screenH/2 - 30, "CENTER", 28, "VAR", APP_NAME)
+	SetDrawColor(0.7, 0.7, 0.7)
+	DrawString(0, screenH/2 + 10, "CENTER", 20, "VAR", "Loading...")
 end
 
 function launch:CanExit()
@@ -106,6 +129,15 @@ function launch:OnExit()
 end
 
 function launch:OnFrame()
+	if self.pendingInitFrames then
+		self:DrawLoadingScreen()
+		self.pendingInitFrames = self.pendingInitFrames - 1
+		if self.pendingInitFrames <= 0 then
+			self.pendingInitFrames = nil
+			self:InitMain()
+		end
+		return
+	end
 	if self.main then
 		if self.main.OnFrame then
 			local errMsg = PCall(self.main.OnFrame, self.main)

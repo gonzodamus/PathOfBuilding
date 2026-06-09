@@ -2,6 +2,10 @@
 -- This wrapper allows the program to run headless on any OS (in theory)
 -- It can be run using a standard lua interpreter, although LuaJIT is preferable
 
+-- Tells Launch.lua to initialise synchronously instead of deferring init to
+-- the frame loop for the GUI loading screen
+HEADLESS_MODE = true
+
 
 -- Callbacks
 local callbackTable = { }
