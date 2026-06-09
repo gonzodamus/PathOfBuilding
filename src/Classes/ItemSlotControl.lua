@@ -72,6 +72,10 @@ function ItemSlotClass:SetSelItemId(selItemId)
 end
 
 function ItemSlotClass:Populate()
+	if self.nodeId and self.itemsTab.build.spec then
+		self.selItemId = self.itemsTab.build.spec.jewels[self.nodeId] or 0
+	end
+
 	wipeTable(self.items)
 	wipeTable(self.list)
 	self.items[1] = 0
@@ -98,6 +102,11 @@ function ItemSlotClass:Populate()
 	end
 	for i, abyssalSocket in ipairs(self.abyssalSocketList) do
 		abyssalSocket.inactive = i > abyssalSocketCount
+		if abyssalSocket.inactive then
+			-- this can be inconvenient, but otherwise it is possible to double
+			-- equip jewels by moving the jewel while the socket is inactive
+			abyssalSocket:SetSelItemId(0)
+		end
 	end
 end
 
