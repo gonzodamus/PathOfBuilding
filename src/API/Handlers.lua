@@ -262,6 +262,24 @@ handlers.remove_gem = function(params)
   return { ok = true }
 end
 
+handlers.set_socket_group_enabled = function(params)
+  local res, err = BuildOps.set_socket_group_enabled(params or {})
+  if not res then return { ok = false, error = err or 'failed to set socket group enabled' } end
+  return { ok = true, result = res }
+end
+
+handlers.set_gem_enabled = function(params)
+  local ok2, err = BuildOps.set_gem_enabled(params or {})
+  if not ok2 then return { ok = false, error = err or 'failed to set gem enabled' } end
+  return { ok = true }
+end
+
+handlers.run_experiments = function(params)
+  local res, err = BuildOps.run_experiments(params or {})
+  if not res then return { ok = false, error = err or 'failed to run experiments' } end
+  return { ok = true, baseline = res.baseline, results = res.results }
+end
+
 handlers.search_nodes = function(params)
   local res, err = BuildOps.search_nodes(params or {})
   if not res then return { ok = false, error = err or 'failed to search nodes' } end

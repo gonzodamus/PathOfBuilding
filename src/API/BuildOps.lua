@@ -626,6 +626,265 @@ function M.remove_gem(params)
   return true
 end
 
+local function locate_group(groupIndex)
+  if not build or not build.skillsTab then return nil, nil, 'skills not initialized' end
+  local skillSet = build.skillsTab.skillSets[build.skillsTab.activeSkillSetId or 1]
+  if not skillSet then return nil, nil, 'active skill set not found' end
+  local socketGroup = skillSet.socketGroupList[tonumber(groupIndex)]
+  if not socketGroup then return nil, nil, 'socket group not found at index ' .. tostring(groupIndex) end
+  return skillSet, socketGroup
+end
+
+local function locate_gem(groupIndex, gemIndex)
+  local _, socketGroup, err = locate_group(groupIndex)
+  if not socketGroup then return nil, nil, err end
+  local gemInstance = socketGroup.gemList[tonumber(gemIndex)]
+  if not gemInstance then return nil, nil, 'gem not found at index ' .. tostring(gemIndex) end
+  return socketGroup, gemInstance
+end
+
+local function process_group(socketGroup)
+  if build.skillsTab and build.skillsTab.ProcessSocketGroup then
+    build.skillsTab:ProcessSocketGroup(socketGroup)
+  end
+end
+
+-- params: { groupIndex: number, enabled: boolean }
+function M.set_socket_group_enabled(params)
+  if type(params) ~= 'table' or params.groupIndex == nil or params.enabled == nil then
+    return nil, 'missing groupIndex or enabled'
+  end
+  local _, socketGroup, err = locate_group(params.groupIndex)
+  if not socketGroup then return nil, err end
+  socketGroup.enabled = params.enabled == true
+  process_group(socketGroup)
+  build.buildFlag = true
+  M.get_main_output()
+  return { groupIndex = tonumber(params.groupIndex), label = socketGroup.label or '', enabled = socketGroup.enabled }
+end
+
+-- params: { groupIndex: number, gemIndex: number, enabled: boolean }
+function M.set_gem_enabled(params)
+  if type(params) ~= 'table' or params.groupIndex == nil or params.gemIndex == nil or params.enabled == nil then
+    return nil, 'missing groupIndex, gemIndex, or enabled'
+  end
+  local socketGroup, gemInstance, err = locate_gem(params.groupIndex, params.gemIndex)
+  if not gemInstance then return nil, err end
+  gemInstance.enabled = params.enabled == true
+  process_group(socketGroup)
+  build.buildFlag = true
+  M.get_main_output()
+  return true
+end
+
+local DEFAULT_EXPERIMENT_FIELDS = {
+  'Life', 'EnergyShield', 'TotalEHP', 'Mana', 'ManaUnreserved',
+  'TotalDPS', 'CombinedDPS', 'FullDPS', 'TotalDot', 'AverageDamage', 'Speed',
+  'CritChance', 'CritMultiplier',
+  'FireResist', 'ColdResist', 'LightningResist', 'ChaosResist',
+}
+
+local function extract_fields(output, fields)
+  local res = {}
+  for _, k in ipairs(fields) do
+    local v = output[k]
+    if type(v) == 'number' or type(v) == 'string' or type(v) == 'boolean' then
+      res[k] = v
+    end
+  end
+  if type(output.Minion) == 'table' then
+    for _, k in ipairs({ 'TotalDPS', 'CombinedDPS' }) do
+      if type(output.Minion[k]) == 'number' then
+        res['Minion' .. k] = output.Minion[k]
+      end
+    end
+  end
+  return res
+end
+
+-- Applies a single experiment op (mutating where unavoidable) and returns a
+-- closure that reverts it exactly. Tree ops are handled separately via the
+-- non-mutating calculator override.
+local function apply_op(op)
+  if type(op) ~= 'table' or type(op.type) ~= 'string' then return nil, 'invalid op' end
+  local t = op.type
+  if t == 'set_gem_level' or t == 'set_gem_quality' or t == 'set_gem_enabled' then
+    local socketGroup, gemInstance, err = locate_gem(op.groupIndex, op.gemIndex)
+    if not gemInstance then return nil, err end
+    local field, new
+    if t == 'set_gem_level' then
+      field = 'level'
+      new = tonumber(op.level)
+      if not new or new < 1 or new > 40 then return nil, 'invalid level (must be 1-40)' end
+    elseif t == 'set_gem_quality' then
+      field = 'quality'
+      new = tonumber(op.quality)
+      if not new or new < 0 or new > 23 then return nil, 'invalid quality (must be 0-23)' end
+    else
+      field = 'enabled'
+      if op.enabled == nil then return nil, 'missing enabled' end
+      new = op.enabled == true
+    end
+    local old = gemInstance[field]
+    gemInstance[field] = new
+    process_group(socketGroup)
+    return function()
+      gemInstance[field] = old
+      process_group(socketGroup)
+    end
+  elseif t == 'set_socket_group_enabled' then
+    local _, socketGroup, err = locate_group(op.groupIndex)
+    if not socketGroup then return nil, err end
+    if op.enabled == nil then return nil, 'missing enabled' end
+    local old = socketGroup.enabled
+    socketGroup.enabled = op.enabled == true
+    process_group(socketGroup)
+    return function()
+      socketGroup.enabled = old
+      process_group(socketGroup)
+    end
+  elseif t == 'swap_gem' then
+    local socketGroup, gemInstance, err = locate_gem(op.groupIndex, op.gemIndex)
+    if not gemInstance then return nil, err end
+    if not op.gemName then return nil, 'missing gemName' end
+    local old = {
+      nameSpec = gemInstance.nameSpec, gemId = gemInstance.gemId,
+      skillId = gemInstance.skillId, gemData = gemInstance.gemData,
+      grantedEffect = gemInstance.grantedEffect,
+    }
+    gemInstance.nameSpec = tostring(op.gemName)
+    gemInstance.gemId, gemInstance.skillId = nil, nil
+    gemInstance.gemData, gemInstance.grantedEffect = nil, nil
+    process_group(socketGroup)
+    return function()
+      gemInstance.nameSpec = old.nameSpec
+      gemInstance.gemId, gemInstance.skillId = old.gemId, old.skillId
+      gemInstance.gemData, gemInstance.grantedEffect = old.gemData, old.grantedEffect
+      process_group(socketGroup)
+    end
+  elseif t == 'remove_gem' then
+    local socketGroup, gemInstance, err = locate_gem(op.groupIndex, op.gemIndex)
+    if not gemInstance then return nil, err end
+    local idx = tonumber(op.gemIndex)
+    table.remove(socketGroup.gemList, idx)
+    process_group(socketGroup)
+    return function()
+      table.insert(socketGroup.gemList, idx, gemInstance)
+      process_group(socketGroup)
+    end
+  elseif t == 'add_gem' then
+    local _, socketGroup, err = locate_group(op.groupIndex)
+    if not socketGroup then return nil, err end
+    if not op.gemName then return nil, 'missing gemName' end
+    local gemInstance = {
+      nameSpec = tostring(op.gemName),
+      level = tonumber(op.level) or 20,
+      quality = tonumber(op.quality) or 0,
+      qualityId = op.qualityId or 'Default',
+      enabled = op.enabled ~= false,
+      enableGlobal1 = true,
+      enableGlobal2 = false,
+      count = tonumber(op.count) or 1,
+    }
+    table.insert(socketGroup.gemList, gemInstance)
+    local idx = #socketGroup.gemList
+    process_group(socketGroup)
+    return function()
+      table.remove(socketGroup.gemList, idx)
+      process_group(socketGroup)
+    end
+  end
+  return nil, 'unknown op type: ' .. tostring(t)
+end
+
+-- params: {
+--   experiments: array of { name?, ops: array of op } or bare op objects,
+--   fields?: array of stat names, useFullDPS?: boolean
+-- }
+-- Op types: set_gem_level, set_gem_quality, set_gem_enabled,
+-- set_socket_group_enabled, swap_gem, add_gem, remove_gem,
+-- add_nodes { nodes }, remove_nodes { nodes }.
+-- Each experiment is calculated against the current build and fully reverted
+-- before the next one; the build is left unchanged.
+function M.run_experiments(params)
+  if not build or not build.calcsTab then return nil, 'build not initialized' end
+  if type(params) ~= 'table' or type(params.experiments) ~= 'table' or #params.experiments == 0 then
+    return nil, 'missing experiments'
+  end
+  -- Make sure the misc calculator reflects the current build state
+  local _, mainErr = M.get_main_output()
+  local calcFunc, baseOut = build.calcsTab:GetMiscCalculator()
+  if not calcFunc or not baseOut then return nil, mainErr or 'calculator unavailable' end
+
+  local fields = DEFAULT_EXPERIMENT_FIELDS
+  if type(params.fields) == 'table' and #params.fields > 0 then fields = params.fields end
+  local baseline = extract_fields(baseOut, fields)
+
+  local results = {}
+  for i, exp in ipairs(params.experiments) do
+    local ops
+    if type(exp) == 'table' then
+      if type(exp.ops) == 'table' then
+        ops = exp.ops
+      elseif exp.type then
+        ops = { exp }
+      end
+    end
+    local entry = { name = (type(exp) == 'table' and (exp.name or exp.type)) or ('experiment ' .. i), ok = false }
+    local reverts = {}
+    local override = {}
+    local err
+    if not ops then err = 'invalid experiment (expected ops array or single op)' end
+
+    if not err then
+      for _, op in ipairs(ops) do
+        if type(op) == 'table' and (op.type == 'add_nodes' or op.type == 'remove_nodes') then
+          local key = op.type == 'add_nodes' and 'addNodes' or 'removeNodes'
+          override[key] = override[key] or {}
+          for _, id in ipairs(op.nodes or {}) do
+            local n = build.spec and build.spec.nodes and build.spec.nodes[tonumber(id)]
+            if n then override[key][n] = true end
+          end
+        else
+          local revert, opErr = apply_op(op)
+          if not revert then
+            err = opErr or 'failed to apply op'
+            break
+          end
+          table.insert(reverts, revert)
+        end
+      end
+    end
+
+    if not err then
+      local okCalc, out = pcall(calcFunc, override, params.useFullDPS)
+      if okCalc and out then
+        entry.ok = true
+        entry.stats = extract_fields(out, fields)
+        entry.deltas = {}
+        for k, v in pairs(entry.stats) do
+          local b = baseline[k]
+          if type(v) == 'number' and type(b) == 'number' then
+            entry.deltas[k] = v - b
+          end
+        end
+      else
+        err = 'calculation failed' .. (okCalc and '' or (': ' .. tostring(out)))
+      end
+    end
+
+    for j = #reverts, 1, -1 do
+      pcall(reverts[j])
+    end
+    if err then entry.error = err end
+    table.insert(results, entry)
+  end
+
+  -- Leave mainOutput consistent with the (unchanged) build
+  M.get_main_output()
+  return { baseline = baseline, results = results }
+end
+
 
 -- params: { path: string }
 function M.save_build(params)
