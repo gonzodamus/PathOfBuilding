@@ -263,6 +263,17 @@ the "Releases" section of the GitHub page.]])
 				data.printMissingMinionSkills()
 			end
 			ConPrintf("Startup time: %d ms", GetTime() - launch.startTime)
+			if launch.devMode and modLib and #modLib.parseErrors > 0 then
+				local errorsByKind = { }
+				for _, err in ipairs(modLib.parseErrors) do
+					local key = err.kind .. ":" .. err.name
+					errorsByKind[key] = (errorsByKind[key] or 0) + 1
+				end
+				ConPrintf("Mod parse errors: %d total", #modLib.parseErrors)
+				for key, count in pairs(errorsByKind) do
+					ConPrintf("  %s: %d", key, count)
+				end
+			end
 		end
 	}
 

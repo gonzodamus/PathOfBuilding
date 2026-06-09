@@ -6801,6 +6801,10 @@ return function(line, isComb)
 				foo:close()
 			end
 		end
+		-- Record parse error if there's unparsed content
+		if not isComb and modLib and (not cache[line][1] or cache[line][2]) then
+			modLib.recordParseError(line)
+		end
 	end
 	return unpack(copyTable(cache[line]))
 end, cache

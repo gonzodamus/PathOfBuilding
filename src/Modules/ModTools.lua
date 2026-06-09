@@ -47,6 +47,26 @@ end
 
 modLib.parseMod, modLib.parseModCache = LoadModule("Modules/ModParser", launch)
 
+-- Parse error tracking with source context
+modLib.parseErrors = { }
+modLib.currentParseSource = nil
+
+function modLib.setParseSource(sourceKind, sourceName)
+	modLib.currentParseSource = sourceKind and { kind = sourceKind, name = sourceName } or nil
+end
+
+function modLib.recordParseError(line)
+	if not modLib.currentParseSource then
+		return
+	end
+	local errorEntry = {
+		kind = modLib.currentParseSource.kind,
+		name = modLib.currentParseSource.name,
+		line = line,
+	}
+	t_insert(modLib.parseErrors, errorEntry)
+end
+
 function modLib.parseTags(line)
 	if not line or line == "-" then
 		return {}

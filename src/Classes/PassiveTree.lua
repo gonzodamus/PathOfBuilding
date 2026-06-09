@@ -734,6 +734,9 @@ function PassiveTreeClass:ProcessStats(node, startIndex)
 		return
 	end
 
+	-- Set parse source context for error tracking
+	modLib.setParseSource("node", node.id)
+
 	-- Parse node modifier lines
 	local i = startIndex
 	while node.sd[i] do

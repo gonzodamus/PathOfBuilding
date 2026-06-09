@@ -386,6 +386,9 @@ function ItemClass:ParseRaw(raw, rarity, highQuality)
 	local linePrefix = ""
 	local linePostfix = ""
 
+	-- Set parse source context for error tracking
+	modLib.setParseSource("item", self.name)
+
 	while self.rawLines[l] do	
 		local line = self.rawLines[l]
 		if line == "Veiled Prefix" or line == "Veiled Suffix" then
