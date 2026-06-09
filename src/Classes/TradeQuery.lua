@@ -1209,15 +1209,17 @@ end
 function TradeQueryClass:GetTotalPriceString()
 	local text = ""
 	local sorted_price = { }
+	local currencyOrder = { }
 	for _, entry in pairs(self.totalPrice) do
 		if sorted_price[entry.currency] then
 			sorted_price[entry.currency] = sorted_price[entry.currency] + entry.amount
 		else
 			sorted_price[entry.currency] = entry.amount
+			t_insert(currencyOrder, entry.currency)
 		end
 	end
-	for currency, value in pairs(sorted_price) do
-		text = text .. tostring(value) .. " " .. currency .. ", "
+	for _, currency in ipairs(currencyOrder) do
+		text = text .. tostring(sorted_price[currency]) .. " " .. currency .. ", "
 	end
 	if text ~= "" then
 		text = text:sub(1, -3)
