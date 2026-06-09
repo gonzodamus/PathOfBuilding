@@ -76,7 +76,46 @@ function GetAsyncCount()
 end
 
 -- Search Handles
-function NewFileSearch() end
+-- Minimal real implementation backed by the filesystem so data loaders
+-- (e.g. Modules/DataLegionLookUpTableHelper) work headlessly.
+do
+	local searchHandleClass = { }
+	searchHandleClass.__index = searchHandleClass
+	function searchHandleClass:GetFileName()
+		return self.list[self.index]
+	end
+	function searchHandleClass:GetFileModifiedTime()
+		local path = self.dir .. "/" .. self.list[self.index]
+		local p = io.popen('stat -f %m -- "' .. path .. '" 2>/dev/null || stat -c %Y -- "' .. path .. '" 2>/dev/null')
+		if not p then return 0 end
+		local out = p:read("*a")
+		p:close()
+		return tonumber(out) or 0
+	end
+	function searchHandleClass:NextFile()
+		self.index = self.index + 1
+		return self.index <= #self.list
+	end
+	function NewFileSearch(spec, findDirectories)
+		if findDirectories then return nil end
+		spec = spec:gsub("\\", "/")
+		local dir, pattern = spec:match("^(.*)/([^/]*)$")
+		if not dir then dir, pattern = ".", spec end
+		if dir == "" then dir = "/" end
+		-- convert glob to Lua pattern
+		local luaPat = "^" .. pattern:gsub("[%^%$%(%)%%%.%[%]%+%-%?]", "%%%0"):gsub("%*", ".*") .. "$"
+		local p = io.popen('ls -1 -- "' .. dir .. '" 2>/dev/null')
+		if not p then return nil end
+		local list = { }
+		for name in p:lines() do
+			if name:match(luaPat) then list[#list + 1] = name end
+		end
+		p:close()
+		table.sort(list)
+		if #list == 0 then return nil end
+		return setmetatable({ dir = dir, list = list, index = 1 }, searchHandleClass)
+	end
+end
 
 -- General Functions
 function SetWindowTitle(title) end
@@ -88,19 +127,57 @@ function ShowCursor(doShow) end
 function IsKeyDown(keyName) end
 function Copy(text) end
 function Paste() end
-function Deflate(data)
-	-- TODO: Might need this
-	return ""
-end
-function Inflate(data)
-	-- TODO: And this
-	return ""
+-- Real zlib Deflate/Inflate via LuaJIT FFI (libz ships with macOS/Linux).
+-- Required for timeless jewel data and build-code decoding in headless mode.
+do
+	local ok_ffi, ffi = pcall(require, "ffi")
+	local zlib
+	if ok_ffi then
+		ffi.cdef[[
+			unsigned long compressBound(unsigned long sourceLen);
+			int compress2(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen, int level);
+			int uncompress(uint8_t *dest, unsigned long *destLen, const uint8_t *source, unsigned long sourceLen);
+		]]
+		local okz, z = pcall(ffi.load, "z")
+		if okz then zlib = z end
+	end
+	if zlib then
+		function Deflate(data)
+			local srcLen = #data
+			local destLen = ffi.new("unsigned long[1]", zlib.compressBound(srcLen))
+			local dest = ffi.new("uint8_t[?]", tonumber(destLen[0]))
+			local res = zlib.compress2(dest, destLen, data, srcLen, 9)
+			if res ~= 0 then return nil end
+			return ffi.string(dest, tonumber(destLen[0]))
+		end
+		function Inflate(data)
+			local srcLen = #data
+			local bufLen = math.max(srcLen * 8, 1024 * 1024)
+			for _ = 1, 8 do -- grow until it fits (Z_BUF_ERROR = -5)
+				local destLen = ffi.new("unsigned long[1]", bufLen)
+				local dest = ffi.new("uint8_t[?]", bufLen)
+				local res = zlib.uncompress(dest, destLen, data, srcLen)
+				if res == 0 then
+					return ffi.string(dest, tonumber(destLen[0]))
+				elseif res ~= -5 then
+					return nil
+				end
+				bufLen = bufLen * 4
+			end
+			return nil
+		end
+	else
+		function Deflate(data) return "" end
+		function Inflate(data) return "" end
+	end
 end
 function GetTime()
 	return 0
 end
 function GetScriptPath()
-	return ""
+	-- Headless runs with cwd = the src directory; "" would make data paths
+	-- resolve to filesystem root (e.g. /Data/TimelessJewelData/...).
+	return "."
 end
 function GetRuntimePath()
 	return ""
