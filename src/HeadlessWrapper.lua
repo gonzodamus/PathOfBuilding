@@ -416,3 +416,16 @@ function loadBuildFromJSON(getItemsJSON, getPassiveSkillsJSON)
 	-- You now have a build without a correct main skill selected, or any configuration options set
 	-- Good luck!
 end
+
+-- Explain a stat from the current build's calculation breakdown
+function explainStat(statName)
+	if not build or not build.calcsTab then
+		return "No build loaded"
+	end
+	local calcExplain = LoadModule("Modules/CalcExplain")
+	local actor = build.calcsTab.calcsEnv and build.calcsTab.calcsEnv.player
+	if not actor then
+		return "Unable to find player stats in current build"
+	end
+	return calcExplain.explainStat(actor, statName)
+end
