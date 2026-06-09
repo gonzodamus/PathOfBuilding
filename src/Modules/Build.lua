@@ -252,7 +252,10 @@ function buildMode:Init(dbFileName, buildName, buildXML, convertBuild, importLin
 			end
 		end
 	end
-	self.controls.classDrop = new("DropDownControl", {"LEFT",self.controls.characterLevel,"RIGHT"}, {10, 0, 85, 20}, nil, function(index, value)
+	self.controls.buildHealth = new("ButtonControl", {"LEFT",self.controls.characterLevel,"RIGHT"}, {10, 0, 90, 20}, "Build Health", function()
+		self:OpenBuildHealthPopup()
+	end)
+	self.controls.classDrop = new("DropDownControl", {"LEFT",self.controls.buildHealth,"RIGHT"}, {10, 0, 85, 20}, nil, function(index, value)
 		if value.classId ~= self.spec.curClassId then
 			if self.spec:CountAllocNodes() == 0 or self.spec:IsClassConnected(value.classId) then
 				self.spec:SelectClass(value.classId)
@@ -1437,6 +1440,57 @@ function buildMode:UpdateClassDropdowns(treeVersion)
 	table.sort(self.controls.classDrop.list, function(a, b) return a.label < b.label end)
 end
 
+
+function buildMode:OpenBuildHealthPopup()
+	local buildHealth = LoadModule("Modules/BuildHealth")
+	local issues = buildHealth:GetFlatIssueList(self)
+	
+	local controls = { }
+	
+	-- Create scrollable list control for issues
+	controls.issueList = new("Control", nil, {0, 30, 500, 350})
+	controls.issueList.issues = issues
+	controls.issueList.scrollPos = 0
+	controls.issueList.lineHeight = 16
+	
+	controls.issueList.width = function(control)
+		return 500
+	end
+	
+	controls.issueList.height = function(control)
+		return 350
+	end
+	
+	controls.issueList.Draw = function(control)
+		local x, y = control:GetPos()
+		local width, height = control:GetSize()
+		
+		-- Draw background
+		SetDrawColor(0.1, 0.1, 0.1)
+		DrawImage(nil, x, y, width, height)
+		SetDrawColor(0.5, 0.5, 0.5)
+		DrawImage(nil, x, y, width, 1)
+		
+		-- Draw issues
+		local lineY = y - control.scrollPos
+		for i, issue in ipairs(control.issues) do
+			if lineY + control.lineHeight > y and lineY < y + height then
+				DrawString(x + 5, lineY, "LEFT", 14, "VAR", issue)
+			end
+			lineY = lineY + control.lineHeight
+		end
+	end
+	
+	-- Calculate total content height
+	local totalHeight = #issues * 16
+	
+	-- Close button
+	controls.close = new("ButtonControl", nil, {0, 395, 80, 20}, "Close", function()
+		main:ClosePopup()
+	end)
+	
+	main:OpenPopup(520, 435, "Build Health", controls, nil, nil, "close")
+end
 function buildMode:OpenSimilarPopup()
 	local controls = { }
 	-- local width, height = self:GetSize()
